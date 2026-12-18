@@ -12,7 +12,9 @@ Status: **M0 in progress.** Done on the PC:
 - the mock engine;
 - the protocol package (encryption, replay protection, enrolment links) with tests;
 - the spike agent and the web page;
-- an end-to-end test of the PC side.
+- an end-to-end test of the PC side;
+- local mode (`pnpm agent local`): this PC's browser chats with basalt with no Supabase or Vercel, checked in
+  headless Chrome on both the built app and the dev server.
 
 Left: the Supabase project, the Vercel deploy and the phone test (see README.md).
 
@@ -78,6 +80,11 @@ Nothing on the internet can open a connection to this PC. The PC has to connect 
 
 Vercel only ever serves the app's files. Supabase only passes on messages it can't read. The PC accepts no inbound connections.
 
+**Local mode** (built in M0, ahead of plan) skips both services for the PC's own browser. `pnpm agent local` serves
+the built app on http://127.0.0.1:8787, along with two routes: `GET /local/events` (server-sent events, PC to browser)
+and `POST /local/send` (browser to PC). The envelopes are the same encrypted ones, handled by the same code, so the
+web app differs only in its transport. The enrolment link says which transport a device uses.
+
 ### Why this split
 
 | Option | Verdict |
@@ -123,6 +130,10 @@ Vercel only ever serves the app's files. Supabase only passes on messages it can
 - **Replay protection:** every message carries a counter, and the receiver drops anything that isn't newer than the
   last message it accepted.
 - **Basalt** stays on 127.0.0.1 behind `--api-key-file`.
+- **Local mode** listens on 127.0.0.1 only and accepts a request only when its Host is a loopback name (which stops
+  DNS rebinding) and its Origin, if it has one, is a loopback page. `/local/send` also needs `application/json`,
+  which a cross-site page can't send without a CORS preflight, and the server never grants one. Behind those checks,
+  a local device still needs its key, just like a remote one.
 - **Trust in the served code:** the JavaScript Vercel serves handles your keys. Deploy only from your own repo, and
   turn on 2FA for GitHub, Vercel and Supabase.
 - No passkeys in v1: having an enrolled device is the login, as with any app you stay signed in to. A Face ID app lock
@@ -271,7 +282,8 @@ outcrop/
 ### Later
 - **Attachments:** encrypted uploads to Supabase Storage, since messages can't carry files at 256 KB.
 - Model controls, a Face ID app lock, Web Push, tools and MCP, and voice input.
-- A direct local connection for the desktop.
+- Local mode: let other devices on the home network in (it would need TLS and a pairing step), and switch the desktop
+  between local and remote on its own.
 
 ---
 

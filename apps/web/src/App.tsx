@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { randomId, type ChatMessage, type Enrolment, type ReasoningEffort, type RunEvent } from "@outcrop/protocol";
 import { forgetDevice } from "./device.ts";
 import { Link, type LinkStatus } from "./link.ts";
+import type { Transport } from "./transport.ts";
 
 interface Turn {
   role: "user" | "assistant";
@@ -23,7 +24,14 @@ const STATUS_TEXT: Record<LinkStatus, string> = {
   error: "connection error",
 };
 
-export function App({ url, publishableKey, enrolment }: { url: string; publishableKey: string; enrolment: Enrolment }) {
+interface AppProps {
+  enrolment: Enrolment;
+  createTransport: () => Transport;
+  /** The command that brings the PC's side up, shown while it's offline. */
+  startHint: string;
+}
+
+export function App({ enrolment, createTransport, startHint }: AppProps) {
   const [status, setStatus] = useState<LinkStatus>("connecting");
   const [statusDetail, setStatusDetail] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -31,16 +39,18 @@ export function App({ url, publishableKey, enrolment }: { url: string; publishab
   const [effort, setEffort] = useState<ReasoningEffort>("low");
   const linkRef = useRef<Link | null>(null);
   const sessionId = useRef(`web-${randomId()}`);
-  const early = useRef(new Map<string, RunEvent[]>()); // events that beat their run's id here
+  const known = useRef(new Set<string>()); // run ids this page has been given
+  const early = useRef(new Map<string, RunEvent[]>()); // events that arrived before their run's id
   const bottom = useRef<HTMLDivElement>(null);
 
-  const apply = (ev: RunEvent) =>
+  const apply = (ev: RunEvent) => {
+    if (!known.current.has(ev.runId)) {
+      early.current.set(ev.runId, [...(early.current.get(ev.runId) ?? []), ev]);
+      return;
+    }
     setTurns((ts) => {
       const i = ts.findIndex((t) => t.runId === ev.runId);
-      if (i < 0) {
-        early.current.set(ev.runId, [...(early.current.get(ev.runId) ?? []), ev]);
-        return ts;
-      }
+      if (i < 0) return ts;
       const t = { ...ts[i]! };
       const gap = ev.seq - (t.lastSeq ?? 0) - 1;
       if (gap > 0) t.missed = (t.missed ?? 0) + gap;
@@ -66,9 +76,10 @@ export function App({ url, publishableKey, enrolment }: { url: string; publishab
       next[i] = t;
       return next;
     });
+  };
 
   useEffect(() => {
-    const link = new Link(url, publishableKey, enrolment);
+    const link = new Link(enrolment, createTransport());
     linkRef.current = link;
     link.onStatus = (s, detail) => {
       setStatus(s);
@@ -77,9 +88,12 @@ export function App({ url, publishableKey, enrolment }: { url: string; publishab
     link.onEvent = apply;
     void link.connect();
     return () => void link.disconnect();
-  }, [url, publishableKey, enrolment]);
+  }, [enrolment, createTransport]);
 
-  useEffect(() => bottom.current?.scrollIntoView({ block: "end" }), [turns]);
+  useEffect(() => {
+    // Braces matter: newer browsers return a promise from scrollIntoView, and React would call it as the cleanup.
+    void bottom.current?.scrollIntoView({ block: "end" });
+  }, [turns]);
 
   const busy = turns.some((t) => t.status === "waiting" || t.status === "streaming");
   const running = turns.find((t) => t.status === "streaming" || t.status === "waiting");
@@ -99,6 +113,7 @@ export function App({ url, publishableKey, enrolment }: { url: string; publishab
       const data = (await link.request({ op: "chat", args: { messages: history, sessionId: sessionId.current, reasoningEffort: effort } })) as {
         runId: string;
       };
+      known.current.add(data.runId);
       setTurns((ts) => ts.map((t) => (t.status === "waiting" && !t.runId ? { ...t, runId: data.runId } : t)));
       for (const ev of early.current.get(data.runId) ?? []) apply(ev);
       early.current.delete(data.runId);
@@ -143,7 +158,7 @@ export function App({ url, publishableKey, enrolment }: { url: string; publishab
       <main>
         {turns.length === 0 && (
           <p className="empty">
-            {status === "pc-offline" ? "The PC isn't connected. Start the agent with `pnpm agent spike`." : "Ask something."}
+            {status === "pc-offline" ? "The PC isn't connected. Start the agent with `" + startHint + "`." : "Ask something."}
             {statusDetail && <><br /><small>{statusDetail}</small></>}
           </p>
         )}

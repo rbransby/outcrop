@@ -19,6 +19,8 @@ export interface DeviceConfig {
   password: string;
   /** The shared AES-256-GCM key, base64url. */
   key: string;
+  /** Talks to `pnpm agent local` on this PC instead of through Supabase; has no Supabase user (userId, email and password are empty). */
+  local?: boolean;
 }
 
 export interface Config {

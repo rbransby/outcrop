@@ -4,8 +4,30 @@ A mobile-friendly web client for the local [Basalt-Ada](../basalt) server, reach
 with no third-party apps on the PC or phone. The web app is hosted on Vercel; messages travel over Supabase Realtime,
 end-to-end encrypted; the model and your conversations stay on the PC. The design is in [PLAN.md](PLAN.md).
 
-**Status:** M0 (the spike). On this PC, basalt and the agent's side are checked. The Supabase and Vercel steps below
-are next.
+**Status:** M0 (the spike). On this PC, basalt, the agent's side and local mode are checked. The Supabase and Vercel
+steps below are next.
+
+## Local mode: try it on this PC now
+
+Local mode needs no Supabase, no Vercel and no domain. The agent serves the web app itself on
+http://127.0.0.1:8787, which only this PC can reach.
+
+```sh
+pnpm --filter @outcrop/web build   # once, and again after changing the web app
+pnpm basalt                        # terminal 1: the real model (or pnpm basalt:mock for the scripted one)
+pnpm agent local                   # terminal 2: add --mock if you started basalt:mock
+```
+
+The first `pnpm agent local` creates a device called "this-pc" and writes `data/enrol-this-pc.html`. Open that
+page and click the first link. Your browser is then enrolled and goes straight to http://127.0.0.1:8787 from then on.
+Delete the page afterwards, because it holds the device's key.
+
+While you work on the web app, run `pnpm web` alongside `pnpm agent local` and use the page's second link
+(http://localhost:5173), which hot-reloads. Each address keeps its own enrolment, so stick to one per browser.
+
+Local mode uses the same encryption and the same message handling as remote mode. It also refuses requests that
+don't come from this PC's own browser pages (by checking their Host and Origin), so other websites can't reach it.
+More local devices: `pnpm agent enrol NAME --local`.
 
 ## Layout
 
@@ -28,6 +50,7 @@ data/              secrets and local state: config.json, basalt.key, enrolment p
 | `pnpm test` | unit tests, plus an end-to-end test of the PC side if the mock engine is running |
 | `pnpm typecheck` | type-check every package |
 | `pnpm agent check-basalt` | M0's basalt checks: streaming, the session cache, cancel on disconnect |
+| `pnpm agent local` | local mode: the web app and chat on http://127.0.0.1:8787, no Supabase needed |
 | `pnpm web` | the web app at http://localhost:5173 |
 
 ## M0: what's left
@@ -49,7 +72,7 @@ pnpm agent enrol desktop    # a device for this PC's browser; writes data/enrol-
 pnpm agent check-supabase   # confirms strangers and other devices are kept out
 ```
 
-### 2. Try it on this PC
+### 2. Try remote mode on this PC
 
 Run these in three terminals:
 

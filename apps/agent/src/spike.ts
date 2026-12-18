@@ -146,7 +146,8 @@ async function serveDevice(sb: SupabaseClient, device: DeviceConfig, target: Bas
 export async function runSpike(target: BasaltTarget): Promise<void> {
   const config = loadConfig();
   const s = requireSupabase(config);
-  if (!config.pc || config.devices.length === 0) throw new Error("Run `pnpm agent setup` first.");
+  const remote = config.devices.filter((d) => !d.local);
+  if (!config.pc || remote.length === 0) throw new Error("Run `pnpm agent setup`, then `pnpm agent enrol NAME`, first.");
 
   const h = await health(target.url);
   console.log(h.loaded ? `basalt: loaded at ${target.url}` : `basalt: NOT ready at ${target.url} (${JSON.stringify(h.raw)})`);
@@ -156,7 +157,7 @@ export async function runSpike(target: BasaltTarget): Promise<void> {
   const beat = setInterval(() => heartbeat(admin).catch((e: unknown) => console.error(String(e))), HEARTBEAT_MS);
 
   const sb = await signedInClient(s, config.pc.email, config.pc.password);
-  for (const device of config.devices) await serveDevice(sb, device, target);
+  for (const device of remote) await serveDevice(sb, device, target);
   console.log("Waiting for messages. Ctrl+C to stop.");
 
   await new Promise<void>((resolve) => process.once("SIGINT", () => resolve()));

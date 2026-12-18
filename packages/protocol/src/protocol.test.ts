@@ -103,6 +103,13 @@ describe("enrolment links", () => {
     const e = { deviceId: "d1", email: "x@outcrop.invalid", password: "pw", key: toB64u(newKeyBytes()) };
     assert.deepEqual(decodeEnrolment(encodeEnrolment(e)), e);
   });
+  it("round-trips a local device, and keeps remote ones remote", () => {
+    const key = toB64u(newKeyBytes());
+    const local = { deviceId: "d2", email: "", password: "", key, local: true };
+    assert.deepEqual(decodeEnrolment(encodeEnrolment(local)), local);
+    const remote = decodeEnrolment(encodeEnrolment({ deviceId: "d3", email: "e", password: "p", key }));
+    assert.equal(remote?.local, undefined);
+  });
   it("rejects junk and short keys", () => {
     assert.equal(decodeEnrolment("not!base64"), null);
     assert.equal(decodeEnrolment(toB64u(new TextEncoder().encode('["a","b","c","short"]'))), null);

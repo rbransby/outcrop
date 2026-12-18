@@ -31,8 +31,8 @@ async function refusal(sb: SupabaseClient, topic: string, isPrivate: boolean): P
 export async function checkSupabase(): Promise<boolean> {
   const config = loadConfig();
   const s = requireSupabase(config);
-  const device = config.devices[0];
-  if (!config.pc || !device) throw new Error("Run `pnpm agent setup` first.");
+  const device = config.devices.find((d) => !d.local);
+  if (!config.pc || !device) throw new Error("Run `pnpm agent setup`, then `pnpm agent enrol NAME`, first.");
   const admin = adminClient(s);
   let ok = true;
 
