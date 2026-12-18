@@ -116,6 +116,16 @@ describe("enrolment links", () => {
   });
 });
 
+describe("parseRequest devices.add", () => {
+  it("accepts a valid name and rejects others", () => {
+    assert.deepEqual(parseRequest({ t: "req", id: "1", op: "devices.add", args: { name: "phone-2" } }),
+      { t: "req", id: "1", op: "devices.add", args: { name: "phone-2" } });
+    for (const name of ["", "-x", "a b", "x".repeat(33), "<script>", 5]) {
+      assert.equal(parseRequest({ t: "req", id: "1", op: "devices.add", args: { name } }), null, String(name));
+    }
+  });
+});
+
 describe("parseRequest", () => {
   const chat = { t: "req", id: "r1", op: "chat", args: { messages: [{ role: "user", content: "hi" }], sessionId: "s" } };
   it("accepts a chat request", () => {

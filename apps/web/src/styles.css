@@ -88,7 +88,21 @@ button {
   cursor: pointer;
 }
 button:disabled { opacity: 0.4; cursor: default; }
-.forget { background: none; color: var(--muted); font-size: 0.75rem; padding: 0.3rem; margin: 0 auto 0.3rem; }
+.extras { display: flex; justify-content: center; gap: 1rem; margin-bottom: 0.3rem; }
+button.quiet { background: none; color: var(--muted); font-size: 0.75rem; padding: 0.3rem; }
+button.secondary { background: var(--user); color: var(--fg); }
+button.link { background: none; color: var(--accent); padding: 0; font-size: inherit; text-decoration: underline; }
+
+.overlay { position: fixed; inset: 0; background: rgb(0 0 0 / 0.5); display: grid; place-items: center; padding: 1rem; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 1rem; padding: 1.25rem; width: min(100%, 24rem); }
+.panel h2 { margin: 0 0 0.75rem; font-size: 1.15rem; }
+.panel label { display: grid; gap: 0.3rem; font-size: 0.9rem; color: var(--muted); }
+.panel input { font: inherit; font-size: 16px; background: var(--bg); color: var(--fg); border: 1px solid var(--line); border-radius: 0.6rem; padding: 0.5rem 0.7rem; }
+.panel .actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-top: 1rem; }
+.panel .actions button { padding: 0.5rem 1rem; }
+.panel .qr { display: block; width: 100%; max-width: 18rem; margin: 0 auto; background: #fff; border-radius: 0.5rem; }
+.panel .hint { color: var(--muted); font-size: 0.8rem; }
+.problem { color: #d64545; font-size: 0.85rem; }
 
 .message { max-width: 32rem; margin: 20vh auto 0; padding: 0 1.25rem; }
 .message h1 { font-size: 1.3rem; }

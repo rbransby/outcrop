@@ -18,6 +18,30 @@ export function takeEnrolmentFromUrl(): Enrolment | null {
   return e;
 }
 
+/** True when this page is served from this PC itself (`pnpm agent local` or `pnpm web`), never on the hosted site. */
+export function onThisPc(): boolean {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+}
+
+/**
+ * Asks `pnpm agent local` for this PC's local enrolment and keeps it. Null if the agent isn't running (or the page
+ * isn't served from this PC). The agent answers only same-origin requests from loopback pages.
+ */
+export async function fetchLocalEnrolment(): Promise<Enrolment | null> {
+  if (!onThisPc()) return null;
+  try {
+    const res = await fetch("/local/enrolment", { cache: "no-store" });
+    if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("application/json")) return null;
+    const body = (await res.json()) as { e?: unknown };
+    const e = typeof body.e === "string" ? decodeEnrolment(body.e) : null;
+    if (!e?.local) return null;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(e));
+    return e;
+  } catch {
+    return null;
+  }
+}
+
 export function storedEnrolment(): Enrolment | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);

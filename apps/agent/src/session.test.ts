@@ -10,7 +10,7 @@ import {
 } from "@outcrop/protocol";
 import { health } from "./basalt.ts";
 import { ROOT } from "./config.ts";
-import { deviceSession, type DeviceSession } from "./spike.ts";
+import { deviceSession, type DeviceSession } from "./session.ts";
 
 const MOCK = "http://127.0.0.1:8081";
 const keyFile = `${ROOT}data/basalt.key`;
@@ -98,5 +98,40 @@ describe("spike device session (mock engine)", { skip: mockUp ? false : "mock en
     assert.match(logs.at(-1)!, /malformed/);
     await new Promise((r) => setTimeout(r, 200));
     assert.equal(inbox.length, 0);
+  });
+});
+
+describe("adding devices", () => {
+  const target = { url: "http://127.0.0.1:1", apiKey: "unused", model: "unused" };
+  const added = { name: "phone", link: "https://chat.example/#e=x", qrSvg: "<svg/>" };
+
+  async function ask(admin: Parameters<typeof deviceSession>[4], name: string) {
+    const device = { id: "dev-admin", name: "this-pc", key: toB64u(newKeyBytes()) };
+    const key = await importKey(fromB64u(device.key));
+    const inbox: Envelope[] = [];
+    const session = await deviceSession(device, target, async (env) => void inbox.push(env), () => {}, admin);
+    const id = randomId();
+    await session.receive(await seal(key, device.id, "u", new Counter().next(), { t: "req", id, op: "devices.add", args: { name } }));
+    for (let i = 0; i < 100 && inbox.length === 0; i++) await new Promise((r) => setTimeout(r, 10));
+    const res = (await open(key, inbox[0], device.id, "d")) as Downstream;
+    assert.ok(res.t === "res" && res.id === id);
+    return res;
+  }
+
+  it("adds a device when asked from this PC's browser", async () => {
+    const names: string[] = [];
+    const res = await ask({ addDevice: async (name) => (names.push(name), added) }, "phone");
+    assert.deepEqual(res, { t: "res", id: res.id, ok: true, data: added });
+    assert.deepEqual(names, ["phone"]);
+  });
+
+  it("refuses when the device isn't this PC's browser", async () => {
+    const res = await ask(undefined, "phone");
+    assert.ok(!res.ok && /only be added from the PC/.test(res.error));
+  });
+
+  it("passes on why adding failed", async () => {
+    const res = await ask({ addDevice: async () => { throw new Error("Remote access isn't set up yet."); } }, "phone");
+    assert.ok(!res.ok && res.error === "Remote access isn't set up yet.");
   });
 });

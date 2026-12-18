@@ -29,7 +29,21 @@ export interface ChatArgs {
 export type Request =
   | { t: "req"; id: string; op: "ping"; args: Record<string, never> }
   | { t: "req"; id: string; op: "chat"; args: ChatArgs }
-  | { t: "req"; id: string; op: "run.cancel"; args: { runId: string } };
+  | { t: "req"; id: string; op: "run.cancel"; args: { runId: string } }
+  /** Adds a remote device. The PC answers this only from a local device, i.e. this PC's own browser. */
+  | { t: "req"; id: string; op: "devices.add"; args: { name: string } };
+
+/** The answer to `devices.add`: the new device's enrolment link and that link as an SVG QR code. */
+export interface DeviceAdded {
+  name: string;
+  link: string;
+  qrSvg: string;
+  /** Set when the link won't work from another device yet, e.g. the web app isn't hosted. */
+  warning?: string;
+}
+
+/** Device names: letters, digits and dashes, up to 32. */
+export const DEVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,31}$/;
 
 /** A request without the `t` and `id` that the sender adds. */
 export type RequestBody = Request extends infer R ? (R extends Request ? Omit<R, "t" | "id"> : never) : never;
@@ -69,6 +83,10 @@ export function parseRequest(x: unknown): Request | null {
       return { t: "req", id: r.id, op: "ping", args: {} };
     case "run.cancel":
       return typeof args.runId === "string" ? { t: "req", id: r.id, op: "run.cancel", args: { runId: args.runId } } : null;
+    case "devices.add":
+      return typeof args.name === "string" && DEVICE_NAME.test(args.name)
+        ? { t: "req", id: r.id, op: "devices.add", args: { name: args.name } }
+        : null;
     case "chat": {
       const { messages, sessionId, reasoningEffort } = args;
       if (!Array.isArray(messages) || messages.length === 0 || typeof sessionId !== "string") return null;

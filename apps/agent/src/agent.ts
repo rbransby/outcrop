@@ -1,9 +1,11 @@
 /**
- * Local mode: outcrop on this PC with no Supabase and no Vercel.
+ * The agent (`pnpm agent start`): serves this PC's own browser directly, with no Supabase or Vercel, and, once remote
+ * access is set up, every remote device over Supabase too. Devices added from the app are served straight away.
  *
- * Listens on 127.0.0.1 only and serves:
+ * For this PC's browser it listens on 127.0.0.1 only and serves:
  *   GET  /local/events?d=<device id>  server-sent events: the PC's envelopes for that device, plus a `hello` on connect
  *   POST /local/send?d=<device id>    one envelope from the device (application/json)
+ *   GET  /local/enrolment             the local device's enrolment, so this PC's browser enrols itself
  *   GET  anything else                the built web app (apps/web/dist), falling back to index.html
  *
  * The envelopes are the same encrypted ones that go over Supabase, handled by the same `deviceSession`, so a local
@@ -11,13 +13,14 @@
  * loopback page origins are let in, so a web page from elsewhere (or a DNS-rebinding trick) can't reach the server.
  */
 import { createReadStream, existsSync, statSync } from "node:fs";
+import { encodeEnrolment } from "@outcrop/protocol";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, resolve, sep } from "node:path";
 import type { AddressInfo } from "node:net";
 import { health, type BasaltTarget } from "./basalt.ts";
 import { ROOT, loadConfig, type DeviceConfig } from "./config.ts";
-import { LOCAL_URL, addLocalDevice } from "./setup.ts";
-import { deviceSession, type DeviceSession } from "./spike.ts";
+import { LOCAL_URL, addLocalDevice, addRemoteDevice, deviceAdded } from "./setup.ts";
+import { deviceSession, remoteConfigured, startRemote, type DeviceAdmin, type DeviceSession, type Remote } from "./session.ts";
 
 export const LOCAL_PORT = 8787;
 const MAX_BODY = 1 << 20; // 1 MiB: a long conversation, with room to spare
@@ -73,6 +76,8 @@ export interface LocalServerOptions {
   /** The built web app; omit to serve only the /local routes. */
   distDir?: string;
   log?: (device: string, text: string) => void;
+  /** Device management for this PC's browser (its devices are all local). */
+  admin?: DeviceAdmin;
 }
 
 export interface LocalServer {
@@ -89,7 +94,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     sessions.set(d.id, await deviceSession(d, opts.target, async (env) => {
       const frame = `data: ${JSON.stringify(env)}\n\n`;
       for (const res of open) res.write(frame);
-    }, opts.log));
+    }, opts.log, opts.admin));
   }
   const dist = opts.distDir && existsSync(opts.distDir) ? resolve(opts.distDir) : null;
 
@@ -126,6 +131,20 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
     void session.receive(payload); // a chat answers through the event stream; don't hold the POST open for it
   }
 
+  /**
+   * Hands the first device's enrolment to a page of this app. On top of the Host and Origin checks, the browser must
+   * mark the request same-origin, so no other site can have it fetched, opened or navigated to; and with no CORS
+   * headers a cross-site page couldn't read the answer anyway. Anything already on this PC could read data/ instead.
+   */
+  function enrolment(req: IncomingMessage, res: ServerResponse) {
+    const d = opts.devices[0];
+    if (!d) return text(res, 404, "no local device");
+    if (req.headers["sec-fetch-site"] !== "same-origin") return text(res, 403, "only for this app's own pages");
+    res.writeHead(200, {
+      "Content-Type": "application/json", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    }).end(JSON.stringify({ e: encodeEnrolment({ deviceId: d.id, email: "", password: "", key: d.key, local: true }) }));
+  }
+
   function staticFile(req: IncomingMessage, res: ServerResponse, pathname: string) {
     if (!dist) {
       return res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Content-Security-Policy": CSP }).end(
@@ -155,6 +174,7 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
       const url = new URL(req.url ?? "/", "http://localhost");
       const device = url.searchParams.get("d") ?? "";
       if (url.pathname === "/local/events") return req.method === "GET" ? events(res, device) : text(res, 405, "GET only");
+      if (url.pathname === "/local/enrolment") return req.method === "GET" ? enrolment(req, res) : text(res, 405, "GET only");
       if (url.pathname === "/local/send") return req.method === "POST" ? send(req, res, device) : text(res, 405, "POST only");
       if (req.method === "GET" || req.method === "HEAD") return staticFile(req, res, url.pathname);
       return text(res, 405, "method not allowed");
@@ -178,23 +198,58 @@ export async function startLocalServer(opts: LocalServerOptions): Promise<LocalS
   };
 }
 
-export async function runLocal(target: BasaltTarget): Promise<void> {
+const NOT_SET_UP = "Remote access isn't set up yet. Create the Supabase project (README, step 1), put its keys in "
+  + "data/config.json, run pnpm agent setup, then restart the agent.";
+
+/** Runs the agent until Ctrl+C. */
+export async function runAgent(target: BasaltTarget): Promise<void> {
   const config = loadConfig();
   if (!config.devices.some((d) => d.local)) {
-    const { page } = await addLocalDevice(config, "this-pc");
-    console.log(`Created a local device, "this-pc". To enrol this PC's browser, open ${page} and use its link.`);
+    addLocalDevice(config, "this-pc");
+    console.log(`Created a device for this PC's browser, "this-pc".`);
   }
-  const devices = config.devices.filter((d) => d.local);
+  const local = config.devices.filter((d) => d.local);
 
   const h = await health(target.url);
   console.log(h.loaded ? `basalt: loaded at ${target.url}` : `basalt: NOT ready at ${target.url}. Start it with pnpm basalt.`);
 
+  let remote: Remote | null = null;
+  let remoteProblem = NOT_SET_UP;
+  if (remoteConfigured(config)) {
+    try {
+      remote = await startRemote(config, target);
+      const names = config.devices.filter((d) => !d.local).map((d) => `"${d.name}"`);
+      console.log(`remote: on, serving ${names.length ? names.join(", ") : "no devices yet"}`);
+    } catch (e) {
+      remoteProblem = `Remote access couldn't start: ${e instanceof Error ? e.message : String(e)}. Restart the agent to try again.`;
+      console.log(`remote: ${remoteProblem}`);
+    }
+  } else {
+    console.log("remote: not set up yet (README, step 1). This PC's browser works without it.");
+  }
+
+  // One at a time, so two requests can't both take the same name.
+  let adding = Promise.resolve();
+  const admin: DeviceAdmin = {
+    addDevice(name) {
+      const run = adding.then(async () => {
+        if (!remote) throw new Error(remoteProblem);
+        const device = await addRemoteDevice(config, remote.admin, name);
+        await remote.serve(device);
+        return deviceAdded(config, device);
+      });
+      adding = run.then(() => {}, () => {});
+      return run;
+    },
+  };
+
   const distDir = `${ROOT}apps/web/dist`;
-  const server = await startLocalServer({ port: LOCAL_PORT, devices, target, distDir });
-  console.log(`outcrop local mode on ${LOCAL_URL} for ${devices.map((d) => `"${d.name}"`).join(", ")}`
-    + (existsSync(distDir) ? "" : " (web app not built: run pnpm --filter @outcrop/web build, or use pnpm web)"));
-  console.log("Ctrl+C to stop.");
+  const server = await startLocalServer({ port: LOCAL_PORT, devices: local, target, distDir, admin });
+  if (!existsSync(distDir)) console.log("The web app isn't built: run pnpm --filter @outcrop/web build, or use pnpm web.");
+  console.log(`Open ${LOCAL_URL} in this PC's browser: it enrols itself, and "Add a device" there enrols your phone. `
+    + "Ctrl+C to stop.");
 
   await new Promise<void>((ok) => process.once("SIGINT", () => ok()));
   await server.close();
+  await remote?.close();
 }

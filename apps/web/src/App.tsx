@@ -3,6 +3,7 @@ import { randomId, type ChatMessage, type Enrolment, type ReasoningEffort, type 
 import { forgetDevice } from "./device.ts";
 import { Link, type LinkStatus } from "./link.ts";
 import type { Transport } from "./transport.ts";
+import { AddDevice } from "./AddDevice.tsx";
 
 interface Turn {
   role: "user" | "assistant";
@@ -37,6 +38,7 @@ export function App({ enrolment, createTransport, startHint }: AppProps) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [draft, setDraft] = useState("");
   const [effort, setEffort] = useState<ReasoningEffort>("low");
+  const [adding, setAdding] = useState(false);
   const linkRef = useRef<Link | null>(null);
   const sessionId = useRef(`web-${randomId()}`);
   const known = useRef(new Set<string>()); // run ids this page has been given
@@ -191,7 +193,13 @@ export function App({ enrolment, createTransport, startHint }: AppProps) {
           <button onClick={() => void send()} disabled={!draft.trim() || status !== "ready"}>Send</button>
         )}
       </footer>
-      <button className="forget" onClick={() => void forget()}>Forget this device</button>
+      <div className="extras">
+        {enrolment.local && (
+          <button className="quiet" onClick={() => setAdding(true)} disabled={status !== "ready"}>Add a device</button>
+        )}
+        <button className="quiet" onClick={() => void forget()}>Forget this device</button>
+      </div>
+      {adding && linkRef.current && <AddDevice link={linkRef.current} onClose={() => setAdding(false)} />}
     </div>
   );
 }

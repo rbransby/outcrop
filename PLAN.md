@@ -11,10 +11,12 @@ Status: **M0 in progress.** Done on the PC:
 - basalt checks: streaming with thinking, session-cache reuse, cancel on disconnect;
 - the mock engine;
 - the protocol package (encryption, replay protection, enrolment links) with tests;
-- the spike agent and the web page;
+- the agent (`pnpm agent start`) and the web page;
 - an end-to-end test of the PC side;
-- local mode (`pnpm agent local`): this PC's browser chats with basalt with no Supabase or Vercel, checked in
-  headless Chrome on both the built app and the dev server.
+- this PC's browser chats with basalt with no Supabase or Vercel, and enrols itself; checked in headless Chrome
+  on both the built app and the dev server;
+- "Add a device" on this PC's page creates a remote device and shows its QR code (checked up to the Supabase call,
+  which waits on the project).
 
 Left: the Supabase project, the Vercel deploy and the phone test (see README.md).
 
@@ -80,10 +82,11 @@ Nothing on the internet can open a connection to this PC. The PC has to connect 
 
 Vercel only ever serves the app's files. Supabase only passes on messages it can't read. The PC accepts no inbound connections.
 
-**Local mode** (built in M0, ahead of plan) skips both services for the PC's own browser. `pnpm agent local` serves
+**Local mode** (built in M0, ahead of plan) skips both services for the PC's own browser. The agent serves
 the built app on http://127.0.0.1:8787, along with two routes: `GET /local/events` (server-sent events, PC to browser)
 and `POST /local/send` (browser to PC). The envelopes are the same encrypted ones, handled by the same code, so the
-web app differs only in its transport. The enrolment link says which transport a device uses.
+web app differs only in its transport. The enrolment says which transport a device uses. One agent process
+serves both: this PC's browser always, and remote devices once Supabase is set up.
 
 ### Why this split
 
@@ -110,13 +113,16 @@ web app differs only in its transport. The enrolment link says which transport a
 | Supabase | that a device and the PC exchanged messages: when, how many, how big | the contents, which are AES-256-GCM encrypted with keys that exist only on your devices and the PC |
 | Anyone else | the app's public files | the channels, which are private and RLS-checked with sign-ups off, so they can't sign in or join |
 
-- **Enrol a device by QR code.**
-  1. `outcrop enrol phone` makes the device its own Supabase user (through the admin API, using the secret key that
-     stays on the PC) and a random 256-bit key.
-  2. It prints a terminal QR code that opens `https://chat.<domain>/enrol#<device id, credentials, key>`. The part
-     after `#` never leaves the browser, so Vercel never sees it.
-  3. You scan it, and the device signs in and keeps its key as a non-extractable WebCrypto key.
-  - For the desktop, `outcrop enrol desktop --open` opens the link directly.
+- **Enrol a device by QR code, from the PC's own page.**
+  1. In outcrop on the PC, **Add a device** sends an encrypted `devices.add` request to the agent. The agent accepts
+     it only from a local device, i.e. this PC's own browser, never from a remote one.
+  2. The agent makes the device its own Supabase user (through the admin API, using the secret key that stays on the
+     PC) and a random 256-bit key, and starts serving its channel.
+  3. The page shows a QR code that opens `https://chat.<domain>/#e=<device id, credentials, key>`. The part after
+     `#` never leaves the browser, so Vercel never sees it.
+  4. You scan it, and the device signs in and keeps its key (in M2, as a non-extractable WebCrypto key).
+  - The hosted site can't enrol a device by itself, because anyone can open it. The PC's screen is the approval.
+  - This PC's own browser needs no QR: it enrols itself from the agent over loopback (see Local mode, below).
 - **Single use.** On the device's first connection, the PC swaps the device's Supabase password and key for fresh
   ones, sent under the old key. After that, a photo of the QR is useless. A QR nobody uses expires after 10 minutes.
 - **Revoke** with `outcrop devices revoke phone`. This deletes the device's Supabase user and forgets its key.
@@ -134,6 +140,10 @@ web app differs only in its transport. The enrolment link says which transport a
   DNS rebinding) and its Origin, if it has one, is a loopback page. `/local/send` also needs `application/json`,
   which a cross-site page can't send without a CORS preflight, and the server never grants one. Behind those checks,
   a local device still needs its key, just like a remote one.
+  - This PC's browser enrols itself: an unenrolled page on a loopback address fetches `/local/enrolment`. The agent
+    answers only requests the browser marks `Sec-Fetch-Site: same-origin`, and sends no CORS headers, so no other
+    site can fetch the key, frame it or navigate to it. A program already running on the PC could take the key, but
+    it could read `data/` anyway. Other Windows accounts on the same PC share loopback, so they could take it too.
 - **Trust in the served code:** the JavaScript Vercel serves handles your keys. Deploy only from your own repo, and
   turn on 2FA for GitHub, Vercel and Supabase.
 - No passkeys in v1: having an enrolled device is the login, as with any app you stay signed in to. A Face ID app lock

@@ -1,17 +1,18 @@
 /**
- * M0's spike: the PC end of the path in PLAN.md §2, at its simplest.
+ * The PC end of the path in PLAN.md §2, for one device, whatever carries its envelopes: decrypts requests, streams
+ * basalt's replies back as batched, encrypted deltas, and (for this PC's own browser) adds devices. Plus the
+ * Supabase side: each remote device's private channel, with the PC shown as online through presence.
  *
- * Joins each enrolled device's private channel, decrypts its requests, streams basalt's replies back as batched,
- * encrypted deltas, and shows the PC as online through presence. Nothing is stored yet: the conversation lives in the
- * page, and a phone that drops off mid-reply misses the rest. Saving and resuming runs is M1.
+ * Nothing is stored yet: the conversation lives in the page, and a phone that drops off mid-reply misses the rest.
+ * Saving and resuming runs is M1.
  */
 import {
   BROADCAST_EVENT, Counter, ReplayGuard, fromB64u, importKey, open, parseRequest, randomId, seal, topicFor,
-  type ChatArgs, type Downstream, type Envelope, type Usage,
+  type ChatArgs, type DeviceAdded, type Downstream, type Envelope, type Usage,
 } from "@outcrop/protocol";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { health, streamChat, type BasaltTarget } from "./basalt.ts";
-import { loadConfig, requireSupabase, type DeviceConfig } from "./config.ts";
+import { streamChat, type BasaltTarget } from "./basalt.ts";
+import { requireSupabase, type Config, type DeviceConfig } from "./config.ts";
 import { adminClient, heartbeat, join, signedInClient } from "./supabase.ts";
 
 const FLUSH_MS = 150;
@@ -24,15 +25,22 @@ export interface DeviceSession {
   receive(payload: unknown): Promise<void>;
 }
 
+/** What only this PC's own browser may ask for: managing devices. */
+export interface DeviceAdmin {
+  addDevice(name: string): Promise<DeviceAdded>;
+}
+
 /**
  * The PC's side of one device, apart from any transport: `transmit` sends an envelope to the device.
- * Supabase wires it to the device's channel; the tests wire it to an in-memory pipe.
+ * Supabase wires it to the device's channel; local mode to the browser's event stream; the tests to a pipe.
+ * `admin` is given only to local devices.
  */
 export async function deviceSession(
   device: Pick<DeviceConfig, "id" | "name" | "key">,
   target: BasaltTarget,
   transmit: (env: Envelope) => Promise<void>,
   log: (device: string, text: string) => void = consoleLog,
+  admin?: DeviceAdmin,
 ): Promise<DeviceSession> {
   const key = await importKey(fromB64u(device.key));
   const guard = new ReplayGuard();
@@ -123,6 +131,16 @@ export async function deviceSession(
           return send({ t: "res", id: req.id, ok: true, data: null });
         case "chat":
           return chat(req.id, req.args);
+        case "devices.add": {
+          if (!admin) return send({ t: "res", id: req.id, ok: false, error: "Devices can only be added from the PC itself." });
+          try {
+            const added = await admin.addDevice(req.args.name);
+            log(device.name, `added the remote device "${added.name}"`);
+            return send({ t: "res", id: req.id, ok: true, data: added });
+          } catch (e) {
+            return send({ t: "res", id: req.id, ok: false, error: e instanceof Error ? e.message : String(e) });
+          }
+        }
       }
     },
   };
@@ -143,24 +161,38 @@ async function serveDevice(sb: SupabaseClient, device: DeviceConfig, target: Bas
   consoleLog(device.name, `listening on ${topicFor(device.userId)}`);
 }
 
-export async function runSpike(target: BasaltTarget): Promise<void> {
-  const config = loadConfig();
+/** The PC's Supabase side: serves remote devices' channels and keeps the project awake. */
+export interface Remote {
+  /** The admin client, which holds the secret key and creates device users. */
+  admin: SupabaseClient;
+  serve(device: DeviceConfig): Promise<void>;
+  close(): Promise<void>;
+}
+
+/** True once remote access is set up: Supabase's keys are in data/config.json and `pnpm agent setup` has run. */
+export function remoteConfigured(config: Config): boolean {
+  try {
+    requireSupabase(config);
+    return !!config.pc;
+  } catch {
+    return false;
+  }
+}
+
+export async function startRemote(config: Config, target: BasaltTarget): Promise<Remote> {
   const s = requireSupabase(config);
-  const remote = config.devices.filter((d) => !d.local);
-  if (!config.pc || remote.length === 0) throw new Error("Run `pnpm agent setup`, then `pnpm agent enrol NAME`, first.");
-
-  const h = await health(target.url);
-  console.log(h.loaded ? `basalt: loaded at ${target.url}` : `basalt: NOT ready at ${target.url} (${JSON.stringify(h.raw)})`);
-
+  if (!config.pc) throw new Error("Run `pnpm agent setup` first.");
   const admin = adminClient(s);
   await heartbeat(admin);
   const beat = setInterval(() => heartbeat(admin).catch((e: unknown) => console.error(String(e))), HEARTBEAT_MS);
-
   const sb = await signedInClient(s, config.pc.email, config.pc.password);
-  for (const device of remote) await serveDevice(sb, device, target);
-  console.log("Waiting for messages. Ctrl+C to stop.");
-
-  await new Promise<void>((resolve) => process.once("SIGINT", () => resolve()));
-  clearInterval(beat);
-  await sb.removeAllChannels();
+  for (const device of config.devices.filter((d) => !d.local)) await serveDevice(sb, device, target);
+  return {
+    admin,
+    serve: (device) => serveDevice(sb, device, target),
+    async close() {
+      clearInterval(beat);
+      await sb.removeAllChannels();
+    },
+  };
 }

@@ -5,11 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import {
-  Counter, fromB64u, importKey, newKeyBytes, open, randomId, seal, toB64u, type Downstream, type Envelope,
+  Counter, decodeEnrolment, fromB64u, importKey, newKeyBytes, open, randomId, seal, toB64u, type Downstream, type Envelope,
 } from "@outcrop/protocol";
 import { SseParser, health } from "./basalt.ts";
 import { ROOT } from "./config.ts";
-import { fromThisPc, startLocalServer, type LocalServer } from "./local.ts";
+import { fromThisPc, startLocalServer, type LocalServer } from "./agent.ts";
 
 describe("fromThisPc", () => {
   it("lets in loopback hosts, with or without a loopback origin", () => {
@@ -89,6 +89,22 @@ describe("local server", () => {
       body: "{}",
     });
     assert.equal(post.status, 403);
+  });
+
+  it("hands its enrolment only to this app's own pages", async () => {
+    const ok = await raw(server.port, "/local/enrolment", { headers: { "Sec-Fetch-Site": "same-origin" } });
+    assert.equal(ok.status, 200);
+    assert.equal(ok.headers["cache-control"], "no-store");
+    const e = decodeEnrolment((JSON.parse(ok.body) as { e: string }).e);
+    assert.deepEqual(e, { deviceId: device.id, email: "", password: "", key: device.key, local: true });
+    for (const site of [undefined, "cross-site", "same-site", "none"]) {
+      const r = await raw(server.port, "/local/enrolment", { headers: site ? { "Sec-Fetch-Site": site } : {} });
+      assert.equal(r.status, 403, String(site));
+    }
+    const fromElsewhere = await raw(server.port, "/local/enrolment", {
+      headers: { "Sec-Fetch-Site": "same-origin", Origin: "https://evil.example" },
+    });
+    assert.equal(fromElsewhere.status, 403);
   });
 
   it("refuses unknown devices and non-JSON posts", async () => {

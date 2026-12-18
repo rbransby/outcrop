@@ -25,7 +25,7 @@ export interface Transport {
 }
 
 export class SupabaseTransport implements Transport {
-  readonly startHint = "pnpm agent spike";
+  readonly startHint = "pnpm agent start";
   private readonly sb: SupabaseClient;
   private readonly enrolment: Enrolment;
   private channel: RealtimeChannel | null = null;
@@ -82,7 +82,7 @@ export class SupabaseTransport implements Transport {
 }
 
 export class LocalTransport implements Transport {
-  readonly startHint = "pnpm agent local";
+  readonly startHint = "pnpm agent start";
   private readonly deviceId: string;
   private source: EventSource | null = null;
   private closed = false;

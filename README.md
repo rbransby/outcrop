@@ -4,30 +4,35 @@ A mobile-friendly web client for the local [Basalt-Ada](../basalt) server, reach
 with no third-party apps on the PC or phone. The web app is hosted on Vercel; messages travel over Supabase Realtime,
 end-to-end encrypted; the model and your conversations stay on the PC. The design is in [PLAN.md](PLAN.md).
 
-**Status:** M0 (the spike). On this PC, basalt, the agent's side and local mode are checked. The Supabase and Vercel
+**Status:** M0 (the spike). On this PC, basalt, the agent and this PC's browser are checked. The Supabase and Vercel
 steps below are next.
 
-## Local mode: try it on this PC now
+## Use it on this PC now
 
-Local mode needs no Supabase, no Vercel and no domain. The agent serves the web app itself on
-http://127.0.0.1:8787, which only this PC can reach.
+This needs no Supabase, no Vercel and no domain. The agent serves the web app itself on http://127.0.0.1:8787, which
+only this PC can reach.
 
 ```sh
 pnpm --filter @outcrop/web build   # once, and again after changing the web app
 pnpm basalt                        # terminal 1: the real model (or pnpm basalt:mock for the scripted one)
-pnpm agent local                   # terminal 2: add --mock if you started basalt:mock
+pnpm agent start                   # terminal 2: add --mock if you started basalt:mock
 ```
 
-The first `pnpm agent local` creates a device called "this-pc" and writes `data/enrol-this-pc.html`. Open that
-page and click the first link. Your browser is then enrolled and goes straight to http://127.0.0.1:8787 from then on.
-Delete the page afterwards, because it holds the device's key.
+Then open http://127.0.0.1:8787. The page enrols itself from the agent, so there's no link or file to open.
 
-While you work on the web app, run `pnpm web` alongside `pnpm agent local` and use the page's second link
-(http://localhost:5173), which hot-reloads. Each address keeps its own enrolment, so stick to one per browser.
+While you work on the web app, run `pnpm web` alongside the agent and open http://localhost:5173, which hot-reloads
+and enrols itself the same way.
 
-Local mode uses the same encryption and the same message handling as remote mode. It also refuses requests that
-don't come from this PC's own browser pages (by checking their Host and Origin), so other websites can't reach it.
-More local devices: `pnpm agent enrol NAME --local`.
+This PC's browser uses the same encryption and message handling as a remote device. The agent refuses requests
+that don't come from this PC's own pages (it checks their Host and Origin), and it hands its key only to requests
+the browser marks same-origin, so other websites can't reach it or fetch the key. Anything already running on this
+PC could read the key from `data/` anyway.
+
+## Add your phone
+
+Once remote access is set up (below), open outcrop on this PC, choose **Add a device** at the bottom of the page,
+and scan the QR code with the phone. The phone opens the hosted app and is enrolled. The agent starts serving it
+straight away, with no restart and no files. On a device without a camera, use **Copy the link** instead.
 
 ## Layout
 
@@ -50,7 +55,7 @@ data/              secrets and local state: config.json, basalt.key, enrolment p
 | `pnpm test` | unit tests, plus an end-to-end test of the PC side if the mock engine is running |
 | `pnpm typecheck` | type-check every package |
 | `pnpm agent check-basalt` | M0's basalt checks: streaming, the session cache, cancel on disconnect |
-| `pnpm agent local` | local mode: the web app and chat on http://127.0.0.1:8787, no Supabase needed |
+| `pnpm agent start` | the agent: this PC's browser on http://127.0.0.1:8787, plus remote devices once set up |
 | `pnpm web` | the web app at http://localhost:5173 |
 
 ## M0: what's left
@@ -68,22 +73,17 @@ Then:
 
 ```sh
 pnpm agent setup            # checks the project, creates the PC's Supabase user
-pnpm agent enrol desktop    # a device for this PC's browser; writes data/enrol-desktop.html
-pnpm agent check-supabase   # confirms strangers and other devices are kept out
 ```
 
 ### 2. Try remote mode on this PC
 
-Run these in three terminals:
+Restart `pnpm agent start`; it now says `remote: on`. In outcrop on this PC, choose **Add a device** and name
+it, for example "laptop". Until the web app is hosted, the link points at http://localhost:5173, so run `pnpm web`
+and open the link on this PC, in another browser or a private window. Then check the channel rules:
 
 ```sh
-pnpm basalt
-pnpm agent spike
-pnpm web
+pnpm agent check-supabase   # confirms strangers and other devices are kept out
 ```
-
-Then open `data/enrol-desktop.html` and click its link. Delete the page afterwards, because it holds the device's
-sign-in and key.
 
 ### 3. Vercel and your domain (for the phone)
 
@@ -93,7 +93,7 @@ sign-in and key.
    - add the two `VITE_SUPABASE_*` environment variables that `pnpm agent setup` printed.
 2. Add `chat.<your-domain>` in Vercel's domain settings, and the CNAME record it asks for at your DNS host.
 3. Set `"webUrl": "https://chat.<your-domain>"` in `data/config.json`.
-4. Run `pnpm agent enrol phone`, open `data/enrol-phone.html` on the PC, and scan the QR code with the phone.
+4. Restart the agent, then in outcrop on this PC choose **Add a device**, name it "phone", and scan the code.
 5. Turn the phone's Wi-Fi off and chat. **That's M0 done.**
 
 Each reply shows its time to first token, how much of the prompt was cached, and how many streamed updates were lost
