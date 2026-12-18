@@ -1,0 +1,21 @@
+{
+  "name": "outcrop",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.9.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "pnpm -r typecheck",
+    "test": "node --test \"packages/*/src/**/*.test.ts\" \"apps/agent/src/**/*.test.ts\"",
+    "agent": "node apps/agent/src/cli.ts",
+    "web": "pnpm --filter @outcrop/web dev",
+    "basalt": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/basalt.ps1",
+    "basalt:mock": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/basalt.ps1 -Mock"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "~7.0.2"
+  }
+}

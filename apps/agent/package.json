@@ -1,0 +1,16 @@
+{
+  "name": "@outcrop/agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@outcrop/protocol": "workspace:*",
+    "@supabase/supabase-js": "^2.120.1",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.6"
+  }
+}
